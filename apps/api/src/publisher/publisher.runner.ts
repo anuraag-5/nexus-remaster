@@ -122,36 +122,53 @@ export function createPublisherRunner(
     }
   }
 
+
   async function runBatch(): Promise<PublisherRunResult> {
     const result = emptyResult();
-    const claim = await options.publisher.claimDueOutboxEvents({
-      batchSize: options.batchSize,
-      leaseMs: options.leaseMs,
-      publisherId: options.publisherId,
-    });
-    result.claimed = claim.claimedCount;
+    const effectiveClaimSize = Math.min(options.batchSize, concurrency);
 
-    let nextIndex = 0;
-    const workerCount = Math.min(concurrency, claim.events.length);
-    const workers = Array.from({ length: workerCount }, async () => {
-      while (nextIndex < claim.events.length) {
-        const index = nextIndex++;
-        const event = claim.events[index];
-        if (event) await publishEvent(event, result);
+    while (!stopping) {
+      const claim = await options.publisher.claimDueOutboxEvents({
+        batchSize: effectiveClaimSize,
+        leaseMs: options.leaseMs,
+        publisherId: options.publisherId,
+      });
+
+      // No eligible work remains. This run is drained.
+      if (claim.events.length === 0) {
+        break;
       }
-    });
 
-    await Promise.all(workers);
+      result.claimed += claim.claimedCount;
+
+      // The claim size is bounded by concurrency, so every claimed
+      // event can be processed immediately without waiting in a
+      // local worker queue while its lease is running.
+      await Promise.all(
+        claim.events.map((event) => publishEvent(event, result)),
+      );
+
+      // The next iteration claims another batch only after every
+      // event in this batch has finished publication and its
+      // acknowledgement/release attempt.
+    }
+
     return result;
   }
 
+
+
   function runOnce(): Promise<PublisherRunResult> {
     if (activeRun) return activeRun;
+    if (stopping) return Promise.resolve(emptyResult());
+
     activeRun = runBatch().finally(() => {
       activeRun = undefined;
     });
+
     return activeRun;
   }
+
 
   async function pollingLoop(): Promise<void> {
     while (!stopping) {

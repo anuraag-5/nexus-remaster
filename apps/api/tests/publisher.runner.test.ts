@@ -23,16 +23,25 @@ const secondEvent: ClaimedOutboxEvent = {
 function createDependencies(
     events: ClaimedOutboxEvent[] = [claimedEvent],
 ) {
-    const claimDueOutboxEvents = vi.fn().mockResolvedValue({
-        claimedCount: events.length,
-        events,
-    });
+    // Simulate PostgreSQL returning only the requested number of
+    // events and removing them from the available work set.
+    const pendingEvents = [...events];
+
+    const claimDueOutboxEvents = vi.fn().mockImplementation(
+        async ({ batchSize }: { batchSize: number }) => {
+            const claimedEvents = pendingEvents.splice(0, batchSize);
+
+            return {
+                claimedCount: claimedEvents.length,
+                events: claimedEvents,
+            };
+        },
+    );
 
     const acknowledgePublishedEvent = vi.fn().mockResolvedValue(true);
     const releaseFailedOutboxEvent = vi.fn().mockResolvedValue(true);
 
     const add = vi.fn().mockResolvedValue({});
-
     const getQueue = vi.fn().mockResolvedValue({ add });
 
     const publisher = {
@@ -257,7 +266,6 @@ describe("Publisher runner", () => {
         expect(dependencies.add).not.toHaveBeenCalled();
     });
 
-
     it("does not claim again when runOnce is called while a run is active", async () => {
         const dependencies = createDependencies();
 
@@ -298,11 +306,12 @@ describe("Publisher runner", () => {
 
         await Promise.all([firstRun, secondRun]);
 
+        // One claim for the event, followed by one empty claim
+        // to confirm that no more eligible events remain.
         expect(
             dependencies.claimDueOutboxEvents,
-        ).toHaveBeenCalledOnce();
+        ).toHaveBeenCalledTimes(2);
     });
-
 
     it("respects the configured publication concurrency", async () => {
         const events = Array.from(
@@ -339,5 +348,152 @@ describe("Publisher runner", () => {
         expect(maximumActivePublications).toBeLessThanOrEqual(2);
         expect(maximumActivePublications).toBe(2);
         expect(dependencies.add).toHaveBeenCalledTimes(5);
+
+        expect(
+            dependencies.claimDueOutboxEvents.mock.calls.map(
+                ([input]) => input.batchSize,
+            ),
+        ).toEqual([2, 2, 2, 2]);
     });
+
+
+    it("claims the next batch only after the current batch settles", async () => {
+        const thirdEvent: ClaimedOutboxEvent = {
+            ...claimedEvent,
+            id: "dispatch-event-3",
+            execution_id: "execution-3",
+        };
+
+        const dependencies = createDependencies([
+            claimedEvent,
+            secondEvent,
+            thirdEvent,
+        ]);
+
+        let addCalls = 0;
+
+        let signalFirstBatchStarted!: () => void;
+        let resolveFirstBatch!: () => void;
+        let signalNextBatchStarted!: () => void;
+
+        const firstBatchStarted = new Promise<void>((resolve) => {
+            signalFirstBatchStarted = resolve;
+        });
+
+        const firstBatchGate = new Promise<void>((resolve) => {
+            resolveFirstBatch = resolve;
+        });
+
+        const nextBatchStarted = new Promise<void>((resolve) => {
+            signalNextBatchStarted = resolve;
+        });
+
+        dependencies.add.mockImplementation(async () => {
+            addCalls += 1;
+
+            if (addCalls <= 2) {
+                if (addCalls === 2) {
+                    signalFirstBatchStarted();
+                }
+
+                await firstBatchGate;
+            } else if (addCalls === 3) {
+                signalNextBatchStarted();
+            }
+
+            return {};
+        });
+
+        const run = dependencies.runner.runOnce();
+
+        // Both events in the first batch have reached queue publication.
+        await firstBatchStarted;
+
+        // The runner must not claim another batch while these are pending.
+        expect(
+            dependencies.claimDueOutboxEvents,
+        ).toHaveBeenCalledOnce();
+
+        // Let the first batch finish.
+        resolveFirstBatch();
+
+        // The third event can only start after the first batch settles.
+        await nextBatchStarted;
+
+        expect(
+            dependencies.claimDueOutboxEvents,
+        ).toHaveBeenCalledTimes(2);
+
+        await run;
+
+        expect(dependencies.add).toHaveBeenCalledTimes(3);
+
+        // Two non-empty batches and one final empty claim.
+        expect(
+            dependencies.claimDueOutboxEvents.mock.calls.map(
+                ([input]) => input.batchSize,
+            ),
+        ).toEqual([2, 2, 2]);
+    });
+
+    it("does not claim another batch when stopped during an active batch", async () => {
+        const dependencies = createDependencies([
+            claimedEvent,
+            secondEvent,
+        ]);
+
+        let addCalls = 0;
+
+        let signalBatchStarted!: () => void;
+        let resolveBatch!: () => void;
+
+        const batchStarted = new Promise<void>((resolve) => {
+            signalBatchStarted = resolve;
+        });
+
+        const batchGate = new Promise<void>((resolve) => {
+            resolveBatch = resolve;
+        });
+
+        dependencies.add.mockImplementation(async () => {
+            addCalls += 1;
+
+            if (addCalls === 2) {
+                signalBatchStarted();
+            }
+
+            await batchGate;
+
+            return {};
+        });
+
+        const run = dependencies.runner.runOnce();
+
+        // Wait until both events in the claimed batch are publishing.
+        await batchStarted;
+
+        expect(
+            dependencies.claimDueOutboxEvents,
+        ).toHaveBeenCalledOnce();
+
+        // Request shutdown while the batch is still in progress.
+        const stop = dependencies.runner.stop();
+
+        // Allow the already-claimed batch to finish.
+        resolveBatch();
+
+        await Promise.all([run, stop]);
+
+        expect(dependencies.add).toHaveBeenCalledTimes(2);
+
+        // Shutdown prevents the runner from claiming another batch.
+        expect(
+            dependencies.claimDueOutboxEvents,
+        ).toHaveBeenCalledOnce();
+
+        expect(
+            dependencies.acknowledgePublishedEvent,
+        ).toHaveBeenCalledTimes(2);
+    });
+
 });
