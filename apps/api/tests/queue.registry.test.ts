@@ -114,6 +114,45 @@ describe("createQueueRegistry", () => {
     await registry.close();
   });
 
+
+  it("reuses one queue instance for concurrent requests to the same region", async () => {
+    let resolveQuery!: (value: { rows: { code: string }[] }) => void;
+
+    const queryPromise = new Promise<{
+      rows: { code: string }[];
+    }>((resolve) => {
+      resolveQuery = resolve;
+    });
+
+    const query = vi.fn().mockReturnValue(queryPromise);
+
+    const registry = createQueueRegistry({
+      pool: createPool(query),
+      redisConfig,
+    });
+
+    const firstRequest = registry.getQueue("ap-south-1");
+    const secondRequest = registry.getQueue("ap-south-1");
+
+    expect(query).toHaveBeenCalledTimes(2);
+
+    resolveQuery({
+      rows: [{ code: "ap-south-1" }],
+    });
+
+    const [first, second] = await Promise.all([
+      firstRequest,
+      secondRequest,
+    ]);
+
+    expect(first).toBe(second);
+    expect(mocks.queueInstances).toHaveLength(1);
+    expect(mocks.createRedisConnection).toHaveBeenCalledOnce();
+
+    await registry.close();
+  });
+
+
   it("rejects an unknown or disabled region", async () => {
     const pool = createPool(vi.fn().mockResolvedValue({ rows: [] }));
 
