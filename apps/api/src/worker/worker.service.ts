@@ -82,15 +82,15 @@ async function claimExecution(
           x.lease_expires_at
       )
       SELECT
-        c.execution_id,
-        c.probe_id,
-        c.monitor_id,
-        c.region_code,
-        c.url,
-        c.timeout_ms,
-        x.attempt_count,
-        x.max_attempts,
-        x.fencing_token,
+        c.execution_id AS "executionId",
+        c.probe_id AS "probeId",
+        c.monitor_id AS "monitorId",
+        c.region_code AS "regionCode",
+        c.url AS "url",
+        c.timeout_ms AS "timeoutMs",
+        x.attempt_count AS "attemptCount",
+        x.max_attempts AS "maxAttempts",
+        x.fencing_token AS "fencingToken",
         x.lease_expires_at AS "leaseExpiresAt"
       FROM candidate AS c
       INNER JOIN claimed AS x
