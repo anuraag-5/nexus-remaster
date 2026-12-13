@@ -18,3 +18,12 @@ export type ClaimedMonitorExecution = {
   fencingToken: string;
   leaseExpiresAt: Date;
 };
+
+import type { MonitorHttpCheckResult } from "../monitors/monitor-http-checker.js";
+
+export type CompleteMonitorExecutionInput = {
+  executionId: string;
+  workerId: string;
+  fencingToken: string;
+  result: MonitorHttpCheckResult;
+};
