@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { Pool } from "pg";
 
 import { createWorkerService } from "../src/worker/worker.service.js";
+import type { ClaimMonitorExecutionInput } from "../src/worker/worker.types.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -113,7 +114,10 @@ async function createFixture(options: {
   return { workspaceId, monitorId, probeId, executionId, dispatchEventId };
 }
 
-function claimInput(fixture: Fixture, overrides: Record<string, unknown> = {}) {
+function claimInput(
+  fixture: Fixture,
+  overrides: Partial<ClaimMonitorExecutionInput> = {},
+): ClaimMonitorExecutionInput {
   return {
     executionId: fixture.executionId,
     dispatchEventId: fixture.dispatchEventId,
