@@ -6,6 +6,7 @@ import { Pool } from "pg";
 
 import { createWorkerService } from "../src/worker/worker.service.js";
 import type { ClaimMonitorExecutionInput } from "../src/worker/worker.types.js";
+import type { MonitorHttpCheckResult } from "../src/monitors/monitor-http-checker.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -112,6 +113,26 @@ async function createFixture(options: {
   if (!dispatchEventId) throw new Error("Failed to create worker outbox fixture");
 
   return { workspaceId, monitorId, probeId, executionId, dispatchEventId };
+}
+
+
+function sampleCheckResult(
+  overrides: Partial<MonitorHttpCheckResult> = {},
+): MonitorHttpCheckResult {
+  const completedAt = new Date();
+  const checkedAt = new Date(completedAt.getTime() - 1_000);
+
+  return {
+    status: "up",
+    checkedAt: checkedAt.toISOString(),
+    completedAt: completedAt.toISOString(),
+    responseTimeMs: 1_000,
+    httpStatusCode: 200,
+    errorCode: null,
+    errorMessage: null,
+    redirectCount: 0,
+    ...overrides,
+  };
 }
 
 function claimInput(
@@ -283,5 +304,150 @@ describe("Worker service — PostgreSQL integration", () => {
       attempt_count: 1,
       fencing_token: "1",
     });
+  });
+
+  it("persists a successful result and completes the execution atomically", async () => {
+    const fixture = await createFixture();
+    const claim = claimInput(fixture);
+    const claimed = await worker.claimMonitorExecution(claim);
+
+    expect(claimed).not.toBeNull();
+
+    const result = sampleCheckResult();
+    const persisted = await worker.completeMonitorExecution({
+      executionId: fixture.executionId,
+      workerId: claim.workerId,
+      fencingToken: claimed!.fencingToken,
+      result,
+    });
+
+    expect(persisted).toBe(true);
+
+    const execution = await pool.query<{
+      status: string;
+      lease_owner: string | null;
+      lease_expires_at: Date | null;
+      completed_at: Date;
+    }>(
+      `SELECT status, lease_owner, lease_expires_at, completed_at
+       FROM monitor_executions WHERE id = $1`,
+      [fixture.executionId],
+    );
+    expect(execution.rows[0]).toMatchObject({
+      status: "completed",
+      lease_owner: null,
+      lease_expires_at: null,
+    });
+
+    const check = await pool.query<{
+      probe_id: string;
+      execution_id: string;
+      status: string;
+      response_time_ms: number;
+      http_status_code: number;
+    }>(
+      `SELECT probe_id, execution_id, status, response_time_ms, http_status_code
+       FROM monitor_checks WHERE execution_id = $1`,
+      [fixture.executionId],
+    );
+    expect(check.rows).toEqual([{
+      probe_id: fixture.probeId,
+      execution_id: fixture.executionId,
+      status: "up",
+      response_time_ms: 1_000,
+      http_status_code: 200,
+    }]);
+
+    const probe = await pool.query<{
+      current_status: string;
+      last_checked_at: Date;
+    }>(
+      `SELECT current_status, last_checked_at
+       FROM monitor_probes WHERE id = $1`,
+      [fixture.probeId],
+    );
+    expect(probe.rows[0]?.current_status).toBe("up");
+    expect(probe.rows[0]?.last_checked_at).toBeInstanceOf(Date);
+  });
+
+  it("rejects a stale fencing token without writing a result", async () => {
+    const fixture = await createFixture();
+    const claim = claimInput(fixture);
+    await worker.claimMonitorExecution(claim);
+
+    const persisted = await worker.completeMonitorExecution({
+      executionId: fixture.executionId,
+      workerId: claim.workerId,
+      fencingToken: "999",
+      result: sampleCheckResult(),
+    });
+
+    expect(persisted).toBe(false);
+
+    const checks = await pool.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS count
+       FROM monitor_checks WHERE execution_id = $1`,
+      [fixture.executionId],
+    );
+    expect(checks.rows[0]?.count).toBe("0");
+  });
+
+  it("rejects a result from a different lease owner", async () => {
+    const fixture = await createFixture();
+    const claim = claimInput(fixture);
+    const claimed = await worker.claimMonitorExecution(claim);
+
+    const persisted = await worker.completeMonitorExecution({
+      executionId: fixture.executionId,
+      workerId: "another-worker",
+      fencingToken: claimed!.fencingToken,
+      result: sampleCheckResult(),
+    });
+
+    expect(persisted).toBe(false);
+  });
+
+  it("rejects a result after the execution lease expires", async () => {
+    const fixture = await createFixture();
+    const claim = claimInput(fixture);
+    const claimed = await worker.claimMonitorExecution(claim);
+
+    await pool.query(
+      `UPDATE monitor_executions
+       SET lease_expires_at = clock_timestamp() - INTERVAL '1 second'
+       WHERE id = $1`,
+      [fixture.executionId],
+    );
+
+    const persisted = await worker.completeMonitorExecution({
+      executionId: fixture.executionId,
+      workerId: claim.workerId,
+      fencingToken: claimed!.fencingToken,
+      result: sampleCheckResult(),
+    });
+
+    expect(persisted).toBe(false);
+  });
+
+  it("does not persist a second result for an already completed execution", async () => {
+    const fixture = await createFixture();
+    const claim = claimInput(fixture);
+    const claimed = await worker.claimMonitorExecution(claim);
+    const completion = {
+      executionId: fixture.executionId,
+      workerId: claim.workerId,
+      fencingToken: claimed!.fencingToken,
+      result: sampleCheckResult(),
+    };
+
+    await expect(worker.completeMonitorExecution(completion)).resolves.toBe(true);
+    await expect(worker.completeMonitorExecution(completion)).resolves.toBe(false);
+
+    const checks = await pool.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS count
+       FROM monitor_checks WHERE execution_id = $1`,
+      [fixture.executionId],
+    );
+    expect(checks.rows[0]?.count).toBe("1");
   });
 });
