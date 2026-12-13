@@ -50,6 +50,8 @@ async function claimExecution(
         WHERE
           oe.id = $1
           AND oe.execution_id = $2
+          AND oe.event_type = 'monitor.check.requested'
+          AND oe.status IN ('publishing', 'published')
           AND x.status IN ('pending', 'queued')
           AND x.available_at <= clock_timestamp()
           AND x.attempt_count < x.max_attempts
