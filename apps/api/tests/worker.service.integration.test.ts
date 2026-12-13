@@ -370,6 +370,52 @@ describe("Worker service — PostgreSQL integration", () => {
     expect(probe.rows[0]?.last_checked_at).toBeInstanceOf(Date);
   });
 
+
+  it("stores an HTTP 500 response as a completed down observation", async () => {
+    const fixture = await createFixture();
+    const claim = claimInput(fixture);
+    const claimed = await worker.claimMonitorExecution(claim);
+
+    const persisted = await worker.completeMonitorExecution({
+      executionId: fixture.executionId,
+      workerId: claim.workerId,
+      fencingToken: claimed!.fencingToken,
+      result: sampleCheckResult({
+        status: "down",
+        httpStatusCode: 500,
+        errorCode: "HTTP_ERROR",
+        errorMessage: "Received HTTP status 500.",
+      }),
+    });
+
+    expect(persisted).toBe(true);
+
+    const rows = await pool.query<{
+      execution_status: string;
+      check_status: string;
+      http_status_code: number;
+      probe_status: string;
+    }>(
+      `SELECT
+         e.status AS execution_status,
+         c.status AS check_status,
+         c.http_status_code,
+         p.current_status AS probe_status
+       FROM monitor_executions AS e
+       INNER JOIN monitor_checks AS c ON c.execution_id = e.id
+       INNER JOIN monitor_probes AS p ON p.id = e.probe_id
+       WHERE e.id = $1`,
+      [fixture.executionId],
+    );
+
+    expect(rows.rows[0]).toEqual({
+      execution_status: "completed",
+      check_status: "down",
+      http_status_code: 500,
+      probe_status: "down",
+    });
+  });
+
   it("rejects a stale fencing token without writing a result", async () => {
     const fixture = await createFixture();
     const claim = claimInput(fixture);
