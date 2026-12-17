@@ -12,7 +12,9 @@
     "test:watch": "vitest --no-file-parallelism",
     "migrate": "node-pg-migrate",
     "scheduler:dev": "tsx watch src/scheduler/main.ts",
-    "scheduler:start": "node dist/scheduler/main.js"
+    "scheduler:start": "node dist/scheduler/main.js",
+    "worker:dev": "tsx watch src/worker/main.ts",
+    "worker:start": "node dist/worker/main.js"
   },
   "dependencies": {
     "@clerk/express": "^2.1.82",
