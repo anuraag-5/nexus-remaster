@@ -14,7 +14,9 @@
     "scheduler:dev": "tsx watch src/scheduler/main.ts",
     "scheduler:start": "node dist/scheduler/main.js",
     "worker:dev": "tsx watch src/worker/main.ts",
-    "worker:start": "node dist/worker/main.js"
+    "worker:start": "node dist/worker/main.js",
+    "publisher:dev": "tsx watch src/publisher/main.ts",
+    "publisher:start": "node dist/publisher/main.js"
   },
   "dependencies": {
     "@clerk/express": "^2.1.82",
