@@ -15,6 +15,7 @@ describe("recovery runner", () => {
       scannedCount: 2,
       retriedCount: 1,
       failedCount: 1,
+      cancelledCount: 0,
       outboxCreatedCount: 1,
     });
     const runner = createRecoveryRunner({
@@ -26,6 +27,7 @@ describe("recovery runner", () => {
       scannedCount: 2,
       retriedCount: 1,
       failedCount: 1,
+      cancelledCount: 0,
       outboxCreatedCount: 1,
     });
 
@@ -40,6 +42,7 @@ describe("recovery runner", () => {
       scannedCount: number;
       retriedCount: number;
       failedCount: number;
+      cancelledCount: number;
       outboxCreatedCount: number;
     }) => void;
     const recoverExpiredExecutions = vi.fn(
@@ -61,6 +64,7 @@ describe("recovery runner", () => {
       scannedCount: 0,
       retriedCount: 0,
       failedCount: 0,
+      cancelledCount: 0,
       outboxCreatedCount: 0,
     });
     await expect(Promise.all([first, second])).resolves.toHaveLength(2);
@@ -71,6 +75,7 @@ describe("recovery runner", () => {
       scannedCount: 0,
       retriedCount: 0,
       failedCount: 0,
+      cancelledCount: 0,
       outboxCreatedCount: 0,
     });
     const runner = createRecoveryRunner({
