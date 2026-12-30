@@ -49,14 +49,21 @@ async function recoverExpiredExecutions(
         SELECT
           x.id,
           x.attempt_count,
-          x.max_attempts
+          x.max_attempts,
+          (p.is_enabled AND m.is_enabled AND r.is_enabled) AS target_enabled
         FROM monitor_executions AS x
+        INNER JOIN monitor_probes AS p
+          ON p.id = x.probe_id
+        INNER JOIN monitors AS m
+          ON m.id = p.monitor_id
+        INNER JOIN monitor_regions AS r
+          ON r.code = p.region_code
         WHERE
           x.status = 'running'
           AND x.lease_expires_at <= clock_timestamp()
         ORDER BY x.lease_expires_at ASC, x.id ASC
         LIMIT $1
-        FOR UPDATE SKIP LOCKED
+        FOR UPDATE OF x SKIP LOCKED
       ),
       retried AS (
         UPDATE monitor_executions AS x
@@ -71,6 +78,7 @@ async function recoverExpiredExecutions(
         FROM candidates AS c
         WHERE
           x.id = c.id
+          AND c.target_enabled = TRUE
           AND c.attempt_count < c.max_attempts
         RETURNING x.id, x.available_at
       ),
@@ -86,7 +94,23 @@ async function recoverExpiredExecutions(
         FROM candidates AS c
         WHERE
           x.id = c.id
+          AND c.target_enabled = TRUE
           AND c.attempt_count >= c.max_attempts
+        RETURNING x.id
+      ),
+      cancelled AS (
+        UPDATE monitor_executions AS x
+        SET
+          status = 'cancelled',
+          lease_owner = NULL,
+          lease_expires_at = NULL,
+          completed_at = clock_timestamp(),
+          last_error_code = 'TARGET_DISABLED',
+          updated_at = clock_timestamp()
+        FROM candidates AS c
+        WHERE
+          x.id = c.id
+          AND c.target_enabled = FALSE
         RETURNING x.id
       ),
       new_events AS (
@@ -106,6 +130,7 @@ async function recoverExpiredExecutions(
         (SELECT COUNT(*)::int FROM candidates) AS scanned_count,
         (SELECT COUNT(*)::int FROM retried) AS retried_count,
         (SELECT COUNT(*)::int FROM failed) AS failed_count,
+        (SELECT COUNT(*)::int FROM cancelled) AS cancelled_count,
         (SELECT COUNT(*)::int FROM new_events) AS outbox_created_count
     `,
     [input.batchSize, input.retryDelayMs, OUTBOX_EVENT_TYPE],
