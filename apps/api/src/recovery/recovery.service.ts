@@ -42,6 +42,7 @@ async function recoverExpiredExecutions(
     scanned_count: number;
     retried_count: number;
     failed_count: number;
+    cancelled_count: number;
     outbox_created_count: number;
   }>(
     `
@@ -146,6 +147,7 @@ async function recoverExpiredExecutions(
     scannedCount: row.scanned_count,
     retriedCount: row.retried_count,
     failedCount: row.failed_count,
+    cancelledCount: row.cancelled_count,
     outboxCreatedCount: row.outbox_created_count,
   };
 }
