@@ -10,6 +10,7 @@ const EMPTY_RESULT: RecoverExpiredExecutionsResult = {
   scannedCount: 0,
   retriedCount: 0,
   failedCount: 0,
+  cancelledCount: 0,
   outboxCreatedCount: 0,
 };
 
