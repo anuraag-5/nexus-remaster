@@ -31,6 +31,7 @@ describe("Recovery service", () => {
           scanned_count: 3,
           retried_count: 2,
           failed_count: 1,
+          cancelled_count: 1,
           outbox_created_count: 2,
         }],
         rowCount: 1,
@@ -47,6 +48,7 @@ describe("Recovery service", () => {
       scannedCount: 3,
       retriedCount: 2,
       failedCount: 1,
+      cancelledCount: 1,
       outboxCreatedCount: 2,
     });
 
@@ -62,6 +64,8 @@ describe("Recovery service", () => {
     expect(recovery?.[0]).toContain("c.attempt_count >= c.max_attempts");
     expect(recovery?.[0]).toContain("status = 'pending'");
     expect(recovery?.[0]).toContain("status = 'failed'");
+    expect(recovery?.[0]).toContain("status = 'cancelled'");
+    expect(recovery?.[0]).toContain("p.is_enabled AND m.is_enabled AND r.is_enabled");
     expect(recovery?.[0]).toContain("completed_at = clock_timestamp()");
     expect(recovery?.[0]).toContain("lease_owner = NULL");
     expect(recovery?.[0]).toContain("lease_expires_at = NULL");
