@@ -36,6 +36,7 @@ export function createRecoveryRunner(
 
   let activeRun: Promise<RecoverExpiredExecutionsResult> | undefined;
   let loopPromise: Promise<void> | undefined;
+  let stopController: AbortController | undefined;
   let stopping = false;
   let started = false;
 
@@ -55,8 +56,8 @@ export function createRecoveryRunner(
     return activeRun;
   }
 
-  async function pollingLoop(): Promise<void> {
-    while (!stopping) {
+  async function pollingLoop(signal: AbortSignal): Promise<void> {
+    while (!signal.aborted) {
       try {
         const result = await runOnce();
         if (result.scannedCount > 0) {
@@ -72,8 +73,17 @@ export function createRecoveryRunner(
         );
       }
 
-      if (stopping) break;
-      await delay(options.pollIntervalMs);
+      if (signal.aborted) break;
+      try {
+        await delay(options.pollIntervalMs, undefined, { signal });
+      } catch (error) {
+        if (signal.aborted) break;
+        logger.error(
+          { err: error, recoveryId: options.recoveryId },
+          "Recovery polling wait failed",
+        );
+        break;
+      }
     }
   }
 
@@ -81,11 +91,14 @@ export function createRecoveryRunner(
     if (started) throw new Error("Recovery runner has already been started");
     if (stopping) throw new Error("Recovery runner has already been stopped");
     started = true;
-    loopPromise = pollingLoop();
+    const controller = new AbortController();
+    stopController = controller;
+    loopPromise = pollingLoop(controller.signal);
   }
 
   async function stop(): Promise<void> {
     stopping = true;
+    stopController?.abort();
     await loopPromise;
     await activeRun;
   }
