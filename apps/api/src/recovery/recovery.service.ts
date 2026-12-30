@@ -34,7 +34,7 @@ function validateInput(input: RecoverExpiredExecutionsInput): void {
   }
 }
 
-async function recoverExpiredExecutions(
+async function recoverExpiredExecutionsWithClient(
   client: PoolClient,
   input: RecoverExpiredExecutionsInput,
 ): Promise<RecoverExpiredExecutionsResult> {
@@ -165,7 +165,7 @@ export function createRecoveryService(pool: Pool) {
       await client.query("BEGIN");
       transactionStarted = true;
 
-      const result = await recoverExpiredExecutions(client, input);
+      const result = await recoverExpiredExecutionsWithClient(client, input);
 
       await client.query("COMMIT");
       transactionStarted = false;

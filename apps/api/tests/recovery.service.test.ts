@@ -57,7 +57,7 @@ describe("Recovery service", () => {
 
     expect(begin?.[0]).toBe("BEGIN");
     expect(commit?.[0]).toBe("COMMIT");
-    expect(recovery?.[0]).toContain("FOR UPDATE SKIP LOCKED");
+    expect(recovery?.[0]).toContain("FOR UPDATE OF x SKIP LOCKED");
     expect(recovery?.[0]).toContain("x.status = 'running'");
     expect(recovery?.[0]).toContain("x.lease_expires_at <= clock_timestamp()");
     expect(recovery?.[0]).toContain("c.attempt_count < c.max_attempts");
