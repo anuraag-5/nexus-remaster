@@ -7,6 +7,7 @@ export type RecoverExpiredExecutionsResult = {
   scannedCount: number;
   retriedCount: number;
   failedCount: number;
+  cancelledCount: number;
   outboxCreatedCount: number;
 };
 
