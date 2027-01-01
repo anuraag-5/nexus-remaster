@@ -13,7 +13,7 @@ if (!databaseUrl) {
 }
 
 const parsedDatabaseUrl = new URL(databaseUrl);
-const databaseName = parsedDatabaseUrl.pathname.replace(/^\\/+/, "");
+const databaseName = parsedDatabaseUrl.pathname.replace(/^\/+/, "");
 
 if (databaseName !== "nexus_test") {
   throw new Error(
